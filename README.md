@@ -57,6 +57,7 @@ NicePic is a modern web application built with cutting-edge technologies, levera
 - ⚡ Paste → beautify → copy: `Ctrl/⌘+V` a screenshot, `Ctrl/⌘+C` the result straight into chat or docs
 - 🎨 Auto backgrounds matched to each screenshot's colors, plus gradient and solid presets
 - 🪟 macOS / browser window frames, glass and stacked effects, shadows, rounded corners, noise
+- ✂️ Free cropping (annotations stay attached to the content)
 - ✏️ Annotations: arrows, boxes, pixelate and blur to hide sensitive info
 - 🗂️ Batch mode: add many screenshots, apply one style, export all as a ZIP
 - ↩️ Undo / redo, style presets, settings remembered, shareable style links
@@ -110,6 +111,7 @@ NicePic 是一款采用前沿技术构建的现代化 Web 应用，借助 AI 辅
 - ⚡ 粘贴 → 美化 → 复制：`Ctrl/⌘+V` 粘贴截图，`Ctrl/⌘+C` 直接把成品粘贴到聊天或文档
 - 🎨 根据每张截图的颜色自动搭配背景，另有渐变和纯色预设
 - 🪟 macOS / 浏览器窗口外框，玻璃、叠层效果，阴影、圆角、噪点
+- ✂️ 自由裁剪（标注会跟着内容走，不会错位）
 - ✏️ 标注：箭头、方框，以及马赛克、模糊遮挡敏感信息
 - 🗂️ 批量处理：一次添加多张截图，套用同一风格，打包导出 ZIP
 - ↩️ 撤销 / 重做、风格预设、自动记住设置、可分享的风格链接

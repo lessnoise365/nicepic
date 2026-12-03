@@ -1,5 +1,5 @@
 import React from 'react';
-import { MousePointer2, ArrowUpRight, Square, Grid3x3, Droplets, Trash2, Eraser } from 'lucide-react';
+import { MousePointer2, ArrowUpRight, Square, Grid3x3, Droplets, Trash2, Eraser, Crop, Check, X, RotateCcw } from 'lucide-react';
 import { AnnotationSize } from '../types';
 import { Translation } from '../utils/translations';
 import { Tool } from './PreviewCanvas';
@@ -18,11 +18,15 @@ interface Props {
   hasAnnotations: boolean;
   onDelete: () => void;
   onClear: () => void;
+  onCropApply: () => void;
+  onCropCancel: () => void;
+  onCropReset: () => void;
   t: Translation;
 }
 
 const AnnotationToolbar: React.FC<Props> = ({
-  tool, onTool, color, onColor, size, onSize, hasSelection, hasAnnotations, onDelete, onClear, t,
+  tool, onTool, color, onColor, size, onSize, hasSelection, hasAnnotations, onDelete, onClear,
+  onCropApply, onCropCancel, onCropReset, t,
 }) => {
   const tools: { id: Tool; icon: React.ReactNode; label: string; key: string }[] = [
     { id: 'select', icon: <MousePointer2 className="w-4 h-4" />, label: t.toolSelect, key: 'V' },
@@ -30,6 +34,7 @@ const AnnotationToolbar: React.FC<Props> = ({
     { id: 'box', icon: <Square className="w-4 h-4" />, label: t.toolBox, key: 'R' },
     { id: 'pixelate', icon: <Grid3x3 className="w-4 h-4" />, label: t.toolPixelate, key: 'P' },
     { id: 'blur', icon: <Droplets className="w-4 h-4" />, label: t.toolBlur, key: 'B' },
+    { id: 'crop', icon: <Crop className="w-4 h-4" />, label: t.toolCrop, key: 'C' },
   ];
   const showColors = tool === 'arrow' || tool === 'box';
 
@@ -43,6 +48,22 @@ const AnnotationToolbar: React.FC<Props> = ({
 
       <div className="w-px h-5 bg-white/10 mx-1" />
 
+      {tool === 'crop' ? (
+        <>
+          <span className="hidden md:inline text-[11px] text-white/50 px-2 whitespace-nowrap">{t.cropHint}</span>
+          <IconButton title={t.cropReset} onClick={onCropReset}><RotateCcw className="w-4 h-4" /></IconButton>
+          <IconButton title={`${t.cropCancel} (Esc)`} onClick={onCropCancel}><X className="w-4 h-4" /></IconButton>
+          <button
+            type="button"
+            onClick={onCropApply}
+            title={`${t.cropApply} (Enter)`}
+            className={`ml-1 h-8 px-3 rounded-full bg-white text-black text-xs font-semibold flex items-center gap-1 hover:bg-white/90 ${FOCUS_RING}`}
+          >
+            <Check className="w-3.5 h-3.5" />
+            {t.cropApply}
+          </button>
+        </>
+      ) : (<>
       {showColors && ANNOTATION_COLORS.map((c) => (
         <button
           key={c}
@@ -70,6 +91,7 @@ const AnnotationToolbar: React.FC<Props> = ({
       <IconButton title={t.clearAnnotations} disabled={!hasAnnotations} onClick={onClear}>
         <Eraser className="w-4 h-4" />
       </IconButton>
+      </>)}
     </div>
   );
 };

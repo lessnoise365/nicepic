@@ -7,7 +7,7 @@ import AnnotationToolbar, { ANNOTATION_COLORS } from './components/AnnotationToo
 import Thumbnails from './components/Thumbnails';
 import { Toasts, useToasts } from './components/Toast';
 import { FOCUS_RING, IconButton } from './components/ui';
-import { Annotation, AnnotationSize, ExportSettings, ImageItem, MAX_IMAGES, Style } from './types';
+import { Annotation, AnnotationSize, ExportSettings, FULL_CROP, ImageCrop, ImageItem, MAX_IMAGES, Style } from './types';
 import { useHistory } from './state/history';
 import {
   applyPreset, BUILT_IN_PRESETS, loadExportSettings, loadStyle, loadUserPresets, Preset, saveExportSettings,
@@ -20,6 +20,7 @@ import { translations, Lang, detectLang, saveLang } from './utils/translations';
 interface Doc {
   style: Style;
   annotations: Record<string, Annotation[]>; // by image id
+  crops: Record<string, ImageCrop>; // by image id; absent = uncropped
 }
 
 const EMPTY: Annotation[] = [];
@@ -46,7 +47,7 @@ const makeThumb = (bitmap: ImageBitmap): string => {
 };
 
 function App() {
-  const { state: doc, update, undo, redo, canUndo, canRedo } = useHistory<Doc>(() => ({ style: loadStyle(), annotations: {} }));
+  const { state: doc, update, undo, redo, canUndo, canRedo } = useHistory<Doc>(() => ({ style: loadStyle(), annotations: {}, crops: {} }));
   const { style } = doc;
   const [images, setImages] = useState<ImageItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -59,6 +60,7 @@ function App() {
   const [toolColor, setToolColor] = useState(ANNOTATION_COLORS[0]);
   const [toolSize, setToolSize] = useState<AnnotationSize>('m');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [cropDraft, setCropDraft] = useState<ImageCrop | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef(images);
@@ -69,6 +71,7 @@ function App() {
   const active = images.find((i) => i.id === activeId) ?? null;
   const annotations = (activeId && doc.annotations[activeId]) || EMPTY;
   const selected = annotations.find((a) => a.id === selectedId) ?? null;
+  const crop = (activeId && doc.crops[activeId]) || FULL_CROP;
 
   useEffect(warmUp, []);
   useEffect(() => {
@@ -81,7 +84,11 @@ function App() {
   }, [style]);
   useEffect(() => saveExportSettings(exportSettings), [exportSettings]);
   useEffect(() => saveUserPresets(userPresets), [userPresets]);
-  useEffect(() => setSelectedId(null), [activeId]);
+  useEffect(() => {
+    setSelectedId(null);
+    setCropDraft(null);
+    setTool((tl) => (tl === 'crop' ? 'select' : tl));
+  }, [activeId]);
 
   /* ---------- Style & annotations ---------- */
 
@@ -102,6 +109,38 @@ function App() {
     if (!selected) return;
     setAnnotations(annotations.filter((a) => a.id !== selected.id));
     setSelectedId(null);
+  };
+
+  /* ---------- Crop ---------- */
+
+  const commitCrop = useCallback(() => {
+    if (!activeId || !cropDraft) return;
+    const c = cropDraft;
+    const isFull = c.x <= 0.0005 && c.y <= 0.0005 && c.w >= 0.999 && c.h >= 0.999;
+    update((d) => {
+      const crops = { ...d.crops };
+      if (isFull) delete crops[activeId];
+      else crops[activeId] = c;
+      return { ...d, crops };
+    });
+    setCropDraft(null);
+    setTool('select');
+  }, [activeId, cropDraft, update]);
+
+  const cancelCrop = () => {
+    setCropDraft(null);
+    setTool('select');
+  };
+
+  // Switching to another tool applies a pending crop; picking crop opens the editor.
+  const selectTool = (next: Tool) => {
+    if (next === tool) return;
+    if (tool === 'crop') commitCrop();
+    if (next === 'crop') {
+      setSelectedId(null);
+      setCropDraft(crop);
+    }
+    setTool(next);
   };
 
   /* ---------- Images ---------- */
@@ -187,6 +226,8 @@ function App() {
     crop: img.crop,
     palette: img.palette,
     annotations: doc.annotations[img.id] ?? [],
+    // A crop being edited is exported as shown in the editor box.
+    userCrop: (img.id === activeId && cropDraft) || doc.crops[img.id] || FULL_CROP,
     settings,
   });
   const fileName = (img: ImageItem, format = exportSettings.format) =>
@@ -276,19 +317,22 @@ function App() {
     copy: active ? handleCopy : undefined,
     save: active ? handleExport : undefined,
     delete: selected ? deleteSelected : undefined,
+    enter: cropDraft ? commitCrop : undefined,
     escape: () => {
       if (showShortcuts) setShowShortcuts(false);
+      else if (cropDraft) cancelCrop();
       else if (selectedId) setSelectedId(null);
       else setTool('select');
     },
     prev: () => stepImage(-1),
     next: () => stepImage(1),
     ...(active ? {
-      select: () => setTool('select'),
-      arrow: () => setTool('arrow'),
-      box: () => setTool('box'),
-      pixelate: () => setTool('pixelate'),
-      blur: () => setTool('blur'),
+      select: () => selectTool('select'),
+      arrow: () => selectTool('arrow'),
+      box: () => selectTool('box'),
+      pixelate: () => selectTool('pixelate'),
+      blur: () => selectTool('blur'),
+      crop: () => selectTool('crop'),
     } : {}),
   });
 
@@ -402,7 +446,7 @@ function App() {
             <div className="shrink-0 flex justify-center pt-3 px-3 z-10 overflow-x-auto">
               <AnnotationToolbar
                 tool={tool}
-                onTool={setTool}
+                onTool={selectTool}
                 color={selected?.kind === 'arrow' || selected?.kind === 'box' ? selected.color : toolColor}
                 onColor={(c) => { setToolColor(c); patchSelected({ color: c }); }}
                 size={selected?.size ?? toolSize}
@@ -411,6 +455,9 @@ function App() {
                 hasAnnotations={annotations.length > 0}
                 onDelete={deleteSelected}
                 onClear={() => { setAnnotations([]); setSelectedId(null); }}
+                onCropApply={commitCrop}
+                onCropCancel={cancelCrop}
+                onCropReset={() => setCropDraft(FULL_CROP)}
                 t={t}
               />
             </div>
@@ -422,6 +469,10 @@ function App() {
             annotations={annotations}
             selectedId={selectedId}
             tool={tool}
+            crop={crop}
+            cropDraft={cropDraft}
+            onCropDraft={setCropDraft}
+            onCropCommit={commitCrop}
             toolColor={toolColor}
             toolSize={toolSize}
             onAnnotationsChange={setAnnotations}

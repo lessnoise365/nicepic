@@ -1,13 +1,15 @@
-import { Annotation, DEFAULT_GRADIENT, Gradient, Style } from '../types';
+import { Annotation, DEFAULT_GRADIENT, FULL_CROP, Gradient, ImageCrop, Style } from '../types';
 import { createCanvas, Ctx2D, getContext, getNoiseTile, roundedRectPath } from './canvas';
 import { annotationStroke, computeLayout, gradientLine, Layout, Rect } from './layout';
 
 export interface RenderImage {
   /** Pixels to draw: the preview bitmap on screen, the full-resolution bitmap on export. */
   source: CanvasImageSource & { width: number; height: number };
-  /** Logical size of the screenshot (used for layout so preview and export agree). */
+  /** Logical size of the whole screenshot (used for layout so preview and export agree). */
   width: number;
   height: number;
+  /** Visible part of the screenshot. */
+  crop: ImageCrop;
   palette: Gradient[];
 }
 
@@ -22,6 +24,8 @@ export interface RenderOptions {
   scale: number;
   /** Preview only: highlight this annotation. */
   selectedId?: string | null;
+  /** Preview only: show the crop editor with this box (image should be passed uncropped). */
+  cropOverlay?: ImageCrop | null;
 }
 
 export const SHADOW_COLOR = 'rgba(0, 0, 0, 0.4)';
@@ -41,8 +45,14 @@ export const resolveBackground = (style: Style, palette: Gradient[] | undefined)
   return [style.gradientStart, style.gradientEnd];
 };
 
-export const layoutFor = (input: Pick<RenderInput, 'style' | 'image'>): Layout =>
-  computeLayout(input.style, input.image?.width ?? 0, input.image?.height ?? 0);
+export const layoutFor = (input: Pick<RenderInput, 'style' | 'image'>): Layout => {
+  const img = input.image;
+  const c = img?.crop ?? FULL_CROP;
+  const L = computeLayout(input.style, (img?.width ?? 0) * c.w, (img?.height ?? 0) * c.h);
+  const width = L.image.width / c.w;
+  const height = L.image.height / c.h;
+  return { ...L, content: { x: L.image.x - c.x * width, y: L.image.y - c.y * height, width, height } };
+};
 
 /** Draws the full scene. Used for both the on-screen preview and the exported file. */
 export const render = (ctx: Ctx2D, input: RenderInput, opts: RenderOptions): Layout => {
@@ -88,7 +98,8 @@ export const render = (ctx: Ctx2D, input: RenderInput, opts: RenderOptions): Lay
 
     if (style.chrome !== 'none') drawChrome(ctx, style, L);
 
-    ctx.drawImage(image.source, 0, 0, image.source.width, image.source.height, L.image.x, L.image.y, L.image.width, L.image.height);
+    const { source: src, crop: c } = image;
+    ctx.drawImage(src, c.x * src.width, c.y * src.height, c.w * src.width, c.h * src.height, L.image.x, L.image.y, L.image.width, L.image.height);
 
     for (const a of input.annotations) {
       if (a.kind === 'pixelate' || a.kind === 'blur') drawRedaction(ctx, a, image, L);
@@ -117,6 +128,7 @@ export const render = (ctx: Ctx2D, input: RenderInput, opts: RenderOptions): Lay
 
     const selected = opts.selectedId ? input.annotations.find((a) => a.id === opts.selectedId) : undefined;
     if (selected) drawSelection(ctx, selected, L, scale);
+    if (opts.cropOverlay) drawCropOverlay(ctx, opts.cropOverlay, L, scale);
   }
 
   ctx.restore();
@@ -182,8 +194,8 @@ const drawChrome = (ctx: Ctx2D, style: Style, L: Layout) => {
 /* ---------- Annotations ---------- */
 
 export const toDesign = (L: Layout, nx: number, ny: number) => ({
-  x: L.image.x + nx * L.image.width,
-  y: L.image.y + ny * L.image.height,
+  x: L.content.x + nx * L.content.width,
+  y: L.content.y + ny * L.content.height,
 });
 
 export const annotationRect = (a: Annotation, L: Layout): Rect => {
@@ -247,8 +259,8 @@ const drawRedaction = (ctx: Ctx2D, a: Annotation, image: RenderImage, L: Layout)
   const sw = Math.max(1, (x2 - x1) * src.width);
   const sh = Math.max(1, (y2 - y1) * src.height);
   const d1 = toDesign(L, x1, y1);
-  const dw = (x2 - x1) * L.image.width;
-  const dh = (y2 - y1) * L.image.height;
+  const dw = (x2 - x1) * L.content.width;
+  const dh = (y2 - y1) * L.content.height;
 
   // Block size is defined in design space so the effect looks the same at any output size.
   const sizeMul = a.size === 's' ? 0.6 : a.size === 'm' ? 1 : 1.6;
@@ -300,5 +312,54 @@ const drawSelection = (ctx: Ctx2D, a: Annotation, L: Layout, scale: number) => {
     ctx.setLineDash([5 * px, 4 * px]);
     ctx.strokeRect(r.x - 4 * px, r.y - 4 * px, r.width + 8 * px, r.height + 8 * px);
   }
+  ctx.restore();
+};
+
+/** Crop editor: dims the area outside the box, draws a frame, thirds and handles. */
+const drawCropOverlay = (ctx: Ctx2D, crop: ImageCrop, L: Layout, scale: number) => {
+  const px = 1 / scale;
+  const { image: I } = L;
+  const r = { x: I.x + crop.x * I.width, y: I.y + crop.y * I.height, w: crop.w * I.width, h: crop.h * I.height };
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.beginPath();
+  ctx.rect(I.x, I.y, I.width, I.height);
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.fill('evenodd');
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = px;
+  ctx.beginPath();
+  for (const f of [1 / 3, 2 / 3]) {
+    ctx.moveTo(r.x + r.w * f, r.y);
+    ctx.lineTo(r.x + r.w * f, r.y + r.h);
+    ctx.moveTo(r.x, r.y + r.h * f);
+    ctx.lineTo(r.x + r.w, r.y + r.h * f);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.5 * px;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+
+  // Corner brackets
+  const len = Math.min(18 * px, r.w / 3, r.h / 3);
+  ctx.lineWidth = 4 * px;
+  ctx.lineCap = 'square';
+  ctx.beginPath();
+  for (const [cx, cy, dx, dy] of [[r.x, r.y, 1, 1], [r.x + r.w, r.y, -1, 1], [r.x, r.y + r.h, 1, -1], [r.x + r.w, r.y + r.h, -1, -1]]) {
+    ctx.moveTo(cx + dx * len, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy + dy * len);
+  }
+  ctx.stroke();
+  // Edge midpoints
+  ctx.beginPath();
+  for (const [cx, cy, horiz] of [[r.x + r.w / 2, r.y, 1], [r.x + r.w / 2, r.y + r.h, 1], [r.x, r.y + r.h / 2, 0], [r.x + r.w, r.y + r.h / 2, 0]]) {
+    const h = Math.min(10 * px, (horiz ? r.w : r.h) / 4);
+    if (horiz) { ctx.moveTo(cx - h, cy); ctx.lineTo(cx + h, cy); } else { ctx.moveTo(cx, cy - h); ctx.lineTo(cx, cy + h); }
+  }
+  ctx.stroke();
   ctx.restore();
 };

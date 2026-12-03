@@ -1,13 +1,13 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Loader2 } from 'lucide-react';
-import { Annotation, AnnotationKind, AnnotationSize, ImageItem, Style } from '../types';
+import { Annotation, AnnotationKind, AnnotationSize, FULL_CROP, ImageCrop, ImageItem, Style } from '../types';
 import { Translation } from '../utils/translations';
 import { getContext } from '../engine/canvas';
 import { annotationStroke, Layout } from '../engine/layout';
 import { annotationRect, layoutFor, render, RenderInput, toDesign } from '../engine/render';
 import { FOCUS_RING } from './ui';
 
-export type Tool = 'select' | AnnotationKind;
+export type Tool = 'select' | 'crop' | AnnotationKind;
 
 interface PreviewCanvasProps {
   style: Style;
@@ -15,6 +15,10 @@ interface PreviewCanvasProps {
   annotations: Annotation[];
   selectedId: string | null;
   tool: Tool;
+  crop: ImageCrop;
+  cropDraft: ImageCrop | null;
+  onCropDraft: (c: ImageCrop) => void;
+  onCropCommit: () => void;
   toolColor: string;
   toolSize: AnnotationSize;
   onAnnotationsChange: (next: Annotation[]) => void;
@@ -27,11 +31,21 @@ interface PreviewCanvasProps {
 
 const VIEWPORT_MARGIN = 40;
 const HIT_TOLERANCE_PX = 8;
+const MIN_CROP_PX = 16;
+
+type Edges = { l: boolean; r: boolean; t: boolean; b: boolean };
+const EDGE_CURSORS: Record<string, string> = {
+  l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize',
+  lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize',
+};
+const edgeKey = (e: Edges) => `${e.l ? 'l' : ''}${e.r ? 'r' : ''}${e.t ? 't' : ''}${e.b ? 'b' : ''}`;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 type Drag =
   | { mode: 'draw'; draft: Annotation }
   | { mode: 'move'; id: string; start: { nx: number; ny: number }; orig: Annotation; current: Annotation }
-  | { mode: 'handle'; id: string; end: 1 | 2; current: Annotation };
+  | { mode: 'handle'; id: string; end: 1 | 2; current: Annotation }
+  | { mode: 'crop'; kind: 'move' | 'resize' | 'new'; edges: Edges; start: { nx: number; ny: number }; orig: ImageCrop };
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
@@ -43,15 +57,16 @@ const distToSegment = (px: number, py: number, ax: number, ay: number, bx: numbe
 };
 
 const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
-  style, image, annotations, selectedId, tool, toolColor, toolSize,
+  style, image, annotations, selectedId, tool, crop, cropDraft, onCropDraft, onCropCommit, toolColor, toolSize,
   onAnnotationsChange, onSelect, onFiles, onPickFile, isProcessing, t,
 }) => {
+  const cropping = tool === 'crop' && !!cropDraft;
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [hovering, setHovering] = useState(false);
+  const [hoverCursor, setHoverCursor] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
   useEffect(() => {
@@ -67,9 +82,11 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // While cropping, show the whole screenshot so the box can be expanded again.
   const renderImage = useMemo(() => (image ? {
     source: image.preview, width: image.width, height: image.height, palette: image.palette,
-  } : null), [image]);
+    crop: cropping ? FULL_CROP : crop,
+  } : null), [image, crop, cropping]);
 
   const L: Layout = useMemo(() => layoutFor({ style, image: renderImage }), [style, renderImage]);
 
@@ -81,7 +98,7 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
   // Annotations as currently shown, including an in-progress drag.
   const shownAnnotations = useMemo(() => {
-    if (!drag) return annotations;
+    if (!drag || drag.mode === 'crop') return annotations;
     if (drag.mode === 'draw') return [...annotations, drag.draft];
     return annotations.map((a) => (a.id === drag.id ? drag.current : a));
   }, [annotations, drag]);
@@ -102,10 +119,14 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       }
       const ctx = getContext(canvas);
       ctx.clearRect(0, 0, w, h);
-      render(ctx, input, { scale: w / L.width, selectedId: drag?.mode === 'draw' ? null : selectedId });
+      render(ctx, input, {
+        scale: w / L.width,
+        selectedId: drag?.mode === 'draw' || cropping ? null : selectedId,
+        cropOverlay: cropping ? cropDraft : null,
+      });
     });
     return () => cancelAnimationFrame(frame.current);
-  }, [style, renderImage, shownAnnotations, selectedId, displayW, displayH, dpr, L.width, drag]);
+  }, [style, renderImage, shownAnnotations, selectedId, displayW, displayH, dpr, L.width, drag, cropping, cropDraft]);
 
   /* ---------- Pointer interaction ---------- */
 
@@ -114,9 +135,47 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     return { x: ((e.clientX - r.left) / r.width) * L.width, y: ((e.clientY - r.top) / r.height) * L.height };
   };
   const toNorm = (p: { x: number; y: number }) => ({
-    nx: (p.x - L.image.x) / L.image.width,
-    ny: (p.y - L.image.y) / L.image.height,
+    nx: (p.x - L.content.x) / L.content.width,
+    ny: (p.y - L.content.y) / L.content.height,
   });
+
+  /** Which crop-box edges (if any) are under the pointer. */
+  const cropEdgesAt = (nx: number, ny: number, c: ImageCrop): Edges => {
+    const tx = HIT_TOLERANCE_PX / (fitScale * L.content.width);
+    const ty = HIT_TOLERANCE_PX / (fitScale * L.content.height);
+    const inX = nx >= c.x - tx && nx <= c.x + c.w + tx;
+    const inY = ny >= c.y - ty && ny <= c.y + c.h + ty;
+    return {
+      l: inY && Math.abs(nx - c.x) < tx,
+      r: inY && Math.abs(nx - (c.x + c.w)) < tx,
+      t: inX && Math.abs(ny - c.y) < ty,
+      b: inX && Math.abs(ny - (c.y + c.h)) < ty,
+    };
+  };
+
+  const updateCrop = (d: Extract<Drag, { mode: 'crop' }>, nx: number, ny: number) => {
+    const minW = Math.min(1, MIN_CROP_PX / (fitScale * L.content.width));
+    const minH = Math.min(1, MIN_CROP_PX / (fitScale * L.content.height));
+    const o = d.orig;
+    if (d.kind === 'move') {
+      onCropDraft({
+        ...o,
+        x: clamp(o.x + nx - d.start.nx, 0, 1 - o.w),
+        y: clamp(o.y + ny - d.start.ny, 0, 1 - o.h),
+      });
+    } else if (d.kind === 'new') {
+      const x1 = clamp(Math.min(d.start.nx, nx), 0, 1), x2 = clamp(Math.max(d.start.nx, nx), 0, 1);
+      const y1 = clamp(Math.min(d.start.ny, ny), 0, 1), y2 = clamp(Math.max(d.start.ny, ny), 0, 1);
+      onCropDraft({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+    } else {
+      let x1 = o.x, x2 = o.x + o.w, y1 = o.y, y2 = o.y + o.h;
+      if (d.edges.l) x1 = clamp(nx, 0, x2 - minW);
+      if (d.edges.r) x2 = clamp(nx, x1 + minW, 1);
+      if (d.edges.t) y1 = clamp(ny, 0, y2 - minH);
+      if (d.edges.b) y2 = clamp(ny, y1 + minH, 1);
+      onCropDraft({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+    }
+  };
 
   const hitTest = (p: { x: number; y: number }): { a: Annotation; end?: 1 | 2 } | null => {
     const tol = HIT_TOLERANCE_PX / fitScale;
@@ -144,6 +203,15 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     const { nx, ny } = toNorm(p);
     e.currentTarget.setPointerCapture(e.pointerId);
 
+    if (cropping) {
+      const c = cropDraft!;
+      const edges = cropEdgesAt(nx, ny, c);
+      const inside = nx > c.x && nx < c.x + c.w && ny > c.y && ny < c.y + c.h;
+      const kind = edgeKey(edges) ? 'resize' : inside ? 'move' : 'new';
+      setDrag({ mode: 'crop', kind, edges, start: { nx, ny }, orig: c });
+      return;
+    }
+
     if (tool === 'select') {
       const hit = hitTest(p);
       if (!hit) { onSelect(null); return; }
@@ -154,6 +222,7 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       return;
     }
 
+    if (tool === 'crop') return;
     onSelect(null);
     setDrag({ mode: 'draw', draft: { id: newId(), kind: tool, x1: nx, y1: ny, x2: nx, y2: ny, color: toolColor, size: toolSize } });
   };
@@ -161,20 +230,31 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const onPointerMove = (e: React.PointerEvent) => {
     if (!image) return;
     const p = toDesign2(e);
+    let { nx, ny } = toNorm(p);
     if (!drag) {
-      if (tool === 'select') setHovering(!!hitTest(p));
+      if (cropping) {
+        const c = cropDraft!;
+        const key = edgeKey(cropEdgesAt(nx, ny, c));
+        const inside = nx > c.x && nx < c.x + c.w && ny > c.y && ny < c.y + c.h;
+        setHoverCursor(EDGE_CURSORS[key] ?? (inside ? 'move' : 'crosshair'));
+      } else if (tool === 'select') {
+        setHoverCursor(hitTest(p) ? 'move' : null);
+      }
       return;
     }
-    let { nx, ny } = toNorm(p);
+    if (drag.mode === 'crop') {
+      updateCrop(drag, nx, ny);
+      return;
+    }
     if (drag.mode === 'draw') {
       if (e.shiftKey && drag.draft.kind === 'arrow') {
         // Snap arrows to 45° increments.
         const d = drag.draft;
-        const dx = (nx - d.x1) * L.image.width, dy = (ny - d.y1) * L.image.height;
+        const dx = (nx - d.x1) * L.content.width, dy = (ny - d.y1) * L.content.height;
         const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
         const len = Math.hypot(dx, dy);
-        nx = d.x1 + (Math.cos(ang) * len) / L.image.width;
-        ny = d.y1 + (Math.sin(ang) * len) / L.image.height;
+        nx = d.x1 + (Math.cos(ang) * len) / L.content.width;
+        ny = d.y1 + (Math.sin(ang) * len) / L.content.height;
       }
       setDrag({ ...drag, draft: { ...drag.draft, x2: nx, y2: ny } });
     } else if (drag.mode === 'move') {
@@ -188,9 +268,13 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
   const onPointerUp = () => {
     if (!drag) return;
-    if (drag.mode === 'draw') {
+    if (drag.mode === 'crop') {
+      // A click (or tiny drag) outside the box shouldn't collapse it.
+      const c = cropDraft!;
+      if (c.w * L.content.width * fitScale < MIN_CROP_PX || c.h * L.content.height * fitScale < MIN_CROP_PX) onCropDraft(drag.orig);
+    } else if (drag.mode === 'draw') {
       const d = drag.draft;
-      const sizePx = Math.hypot((d.x2 - d.x1) * L.image.width, (d.y2 - d.y1) * L.image.height) * fitScale;
+      const sizePx = Math.hypot((d.x2 - d.x1) * L.content.width, (d.y2 - d.y1) * L.content.height) * fitScale;
       if (sizePx > 4) {
         onAnnotationsChange([...annotations, d]);
         onSelect(d.id);
@@ -210,7 +294,13 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     if (files.length) onFiles(files);
   };
 
-  const cursor = !image ? 'default' : tool !== 'select' ? 'crosshair' : drag ? 'grabbing' : hovering ? 'move' : 'default';
+  const cursor = !image
+    ? 'default'
+    : cropping
+      ? (drag?.mode === 'crop' && drag.kind === 'move' ? 'grabbing' : hoverCursor ?? 'crosshair')
+      : tool !== 'select'
+        ? 'crosshair'
+        : drag ? 'grabbing' : hoverCursor ?? 'default';
 
   return (
     <div
@@ -235,7 +325,8 @@ const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={() => setDrag(null)}
-          onPointerLeave={() => setHovering(false)}
+          onPointerLeave={() => setHoverCursor(null)}
+          onDoubleClick={() => { if (cropping) onCropCommit(); }}
         />
       )}
 

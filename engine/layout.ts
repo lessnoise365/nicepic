@@ -20,8 +20,10 @@ export interface Layout {
   minDim: number;
   /** The whole "card": window chrome + screenshot. */
   card: Rect;
-  /** The screenshot itself (below the chrome bar, if any). */
+  /** The visible (cropped) screenshot, below the chrome bar if any. */
   image: Rect;
+  /** Where the whole uncropped screenshot would sit. Annotations are positioned against this. */
+  content: Rect;
   chromeHeight: number;
   radius: number;
   shadowBlur: number;
@@ -64,12 +66,14 @@ export const computeLayout = (style: LayoutStyle, imgW: number, imgH: number): L
   const chromeHeight = cardW * k;
   const card = { x: (width - cardW) / 2, y: (height - cardH) / 2, width: cardW, height: cardH };
 
+  const image = { x: card.x, y: card.y + chromeHeight, width: cardW, height: cardH - chromeHeight };
   return {
     width,
     height,
     minDim,
     card,
-    image: { x: card.x, y: card.y + chromeHeight, width: cardW, height: cardH - chromeHeight },
+    image,
+    content: image,
     chromeHeight,
     radius: Math.min((style.borderRadius / 100) * (minDim * 0.08), cardW / 2, cardH / 2),
     shadowBlur: (style.shadow / 100) * (minDim * 0.15),

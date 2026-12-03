@@ -1,5 +1,5 @@
 // Image pipeline. Runs inside the Web Worker, or on the main thread as a fallback.
-import { Annotation, CropRect, ExportSettings, Gradient, Style } from '../types';
+import { Annotation, CropRect, ExportSettings, Gradient, ImageCrop, Style } from '../types';
 import { canvasToBlob, createCanvas, getContext } from './canvas';
 import { suggestGradients } from './palette';
 import { layoutFor, render } from './render';
@@ -20,7 +20,8 @@ export interface PreparedImage {
 export interface ExportRequest {
   style: Style;
   blob: Blob;
-  crop: CropRect;
+  crop: CropRect; // trimmed area of the decoded blob, in pixels
+  userCrop: ImageCrop; // user crop within that area
   palette: Gradient[];
   annotations: Annotation[];
   settings: ExportSettings;
@@ -89,7 +90,7 @@ export const exportImage = async (req: ExportRequest): Promise<Blob> => {
   try {
     const input = {
       style: req.style,
-      image: { source: bitmap, width: crop.width, height: crop.height, palette: req.palette },
+      image: { source: bitmap, width: crop.width, height: crop.height, crop: req.userCrop, palette: req.palette },
       annotations: req.annotations,
     };
     const L = layoutFor(input);
@@ -97,7 +98,7 @@ export const exportImage = async (req: ExportRequest): Promise<Blob> => {
     let scale: number;
     if (req.settings.width === 'auto') {
       // Draw the screenshot at ~1:1 with its source pixels.
-      scale = Math.min(Math.max(1, crop.width / L.image.width), MAX_EXPORT_SCALE);
+      scale = Math.min(Math.max(1, (crop.width * req.userCrop.w) / L.image.width), MAX_EXPORT_SCALE);
     } else {
       scale = req.settings.width / L.width;
     }

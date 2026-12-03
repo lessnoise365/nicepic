@@ -40,6 +40,16 @@ export interface Annotation {
 
 export type Gradient = [string, string];
 
+/** User crop, as fractions (0–1) of the screenshot. */
+export interface ImageCrop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const FULL_CROP: ImageCrop = { x: 0, y: 0, w: 1, h: 1 };
+
 export interface CropRect {
   x: number;
   y: number;

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 
 export type ShortcutHandlers = Partial<Record<
-  'undo' | 'redo' | 'copy' | 'save' | 'delete' | 'escape' | 'prev' | 'next' | 'select' | 'arrow' | 'box' | 'pixelate' | 'blur',
+  'undo' | 'redo' | 'copy' | 'save' | 'delete' | 'escape' | 'enter' | 'prev' | 'next'
+  | 'select' | 'arrow' | 'box' | 'pixelate' | 'blur' | 'crop',
   () => void
 >>;
 
@@ -17,7 +18,7 @@ const isEditable = (el: EventTarget | null) => {
   return false;
 };
 
-const TOOL_KEYS: Record<string, keyof ShortcutHandlers> = { v: 'select', a: 'arrow', r: 'box', p: 'pixelate', b: 'blur' };
+const TOOL_KEYS: Record<string, keyof ShortcutHandlers> = { v: 'select', a: 'arrow', r: 'box', p: 'pixelate', b: 'blur', c: 'crop' };
 
 /** Global keyboard shortcuts. Handlers are read from a ref so callers needn't memoize them. */
 export const useShortcuts = (handlers: ShortcutHandlers) => {
@@ -51,6 +52,11 @@ export const useShortcuts = (handlers: ShortcutHandlers) => {
       if (e.altKey) return;
       if (key === 'delete' || key === 'backspace') return run('delete');
       if (key === 'escape') return run('escape');
+      if (key === 'enter') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'BUTTON' || tag === 'A') return; // let the focused control handle Enter
+        return run('enter');
+      }
       if (key === '[') return run('prev');
       if (key === ']') return run('next');
       if (TOOL_KEYS[key] && !e.shiftKey) return run(TOOL_KEYS[key]);
