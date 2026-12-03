@@ -1,246 +1,187 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { AppState, ASPECT_RATIOS } from '../types';
+import { AppState } from '../types';
 import { Plus, Loader2 } from 'lucide-react';
-import { translations } from '../utils/translations';
+import { Translation } from '../utils/translations';
+import {
+  computeFrameLayout,
+  getCanvasSize,
+  getNoiseTileUrl,
+  GLASS_SHINE_STOPS,
+  NOISE_TILE_SIZE,
+  SHADOW_COLOR,
+  STACK_LAYERS,
+} from '../utils/layout';
 
 interface PreviewAreaProps {
   state: AppState;
   onUpload: (file: File) => void;
-  t: typeof translations['en'];
+  onPickFile: () => void;
+  t: Translation;
   isProcessing?: boolean;
 }
 
-const PreviewArea: React.FC<PreviewAreaProps> = ({ state, onUpload, t, isProcessing = false }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [fitScale, setFitScale] = useState(1);
-  const [dimensions, setDimensions] = useState({ width: 2400, height: 1800 });
-  const [imgLoadTrigger, setImgLoadTrigger] = useState(0);
+const EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
+const FRAME_TRANSITION = `width 0.2s ${EASE}, height 0.2s ${EASE}, border-radius 0.2s ${EASE}, box-shadow 0.2s ${EASE}`;
+const VIEWPORT_MARGIN = 32;
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+const glassShine = `linear-gradient(to bottom, ${GLASS_SHINE_STOPS.map(([s, c]) => `${c} ${s * 100}%`).join(', ')})`;
 
-  // Memoize ratioVal to avoid recalculation
-  const ratioVal = useMemo(() => {
-    return state.aspectRatio === 'auto' && state.imageSrc ? undefined : ASPECT_RATIOS[state.aspectRatio];
-  }, [state.aspectRatio, state.imageSrc]);
+const PreviewArea: React.FC<PreviewAreaProps> = ({ state, onUpload, onPickFile, t, isProcessing = false }) => {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [isDragging, setIsDragging] = useState(false);
 
-  // Memoize Background Styles
-  const backgroundStyle: React.CSSProperties = useMemo(() => {
-    return state.bgType === 'solid' 
-      ? { backgroundColor: state.bgColor }
-      : { backgroundImage: `linear-gradient(${state.gradientAngle}deg, ${state.gradientStart}, ${state.gradientEnd})` };
-  }, [state.bgType, state.bgColor, state.gradientAngle, state.gradientStart, state.gradientEnd]);
-
-  // Memoize Dynamic Noise SVG
-  const noiseBg = useMemo(() => {
-    const baseFreq = 2.0 - (state.noiseRoughness * 1.5);
-    const noiseSvg = `
-      <svg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'>
-        <filter id='noiseFilter'>
-          <feTurbulence type='fractalNoise' baseFrequency='${baseFreq}' numOctaves='3' stitchTiles='stitch'/>
-          <feColorMatrix type="saturate" values="0"/>
-        </filter>
-        <rect width='100%' height='100%' filter='url(#noiseFilter)' opacity='${state.noiseOpacity}'/>
-      </svg>
-    `;
-    return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(noiseSvg)}")`;
-  }, [state.noiseRoughness, state.noiseOpacity]);
-
-  // Scale logic - optimized with requestAnimationFrame
+  // Track the available area; the preview is just the design space scaled to fit it.
   useEffect(() => {
-    if (!containerRef.current) return;
-    
-    let rafId: number | null = null;
-    
-    const updateScale = () => {
-      const container = containerRef.current!;
-      const parent = container.parentElement!;
-      // Reduced margin to close the gap between sidebar and content
-      const margin = 32; 
-      
-      const availableW = parent.clientWidth - margin;
-      const availableH = parent.clientHeight - margin;
-      
-      // Calculate Normalized Dimensions
-      // We fix the largest dimension to 2400px to avoid extreme scaling issues on portrait vs landscape
-      const MAX_DIMENSION = 2400;
-      let baseW = MAX_DIMENSION;
-      let baseH = MAX_DIMENSION;
-      
-      let effectiveRatio = ratioVal;
+    const el = viewportRef.current;
+    if (!el) return;
+    const update = () => setViewport({ width: el.clientWidth, height: el.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
-      // Handle Auto Ratio
-      if (state.aspectRatio === 'auto') {
-         const img = container.querySelector('img');
-         if (img && img.naturalWidth && img.naturalHeight) {
-             effectiveRatio = img.naturalWidth / img.naturalHeight;
-         } else {
-             effectiveRatio = 4/3; // Default fallback
-         }
-      }
+  const size = useMemo(
+    () => getCanvasSize(state),
+    [state.aspectRatio, state.imageWidth, state.imageHeight]
+  );
 
-      if (effectiveRatio) {
-        if (effectiveRatio >= 1) {
-            // Landscape or Square
-            baseW = MAX_DIMENSION;
-            baseH = MAX_DIMENSION / effectiveRatio;
-        } else {
-            // Portrait
-            baseH = MAX_DIMENSION;
-            baseW = MAX_DIMENSION * effectiveRatio;
-        }
-      }
+  const fitScale = viewport.width
+    ? Math.max(0.01, Math.min((viewport.width - VIEWPORT_MARGIN) / size.width, (viewport.height - VIEWPORT_MARGIN) / size.height, 0.95))
+    : 0;
 
-      const scaleW = availableW / baseW;
-      const scaleH = availableH / baseH;
-      
-      // Allow scale to go higher (up to 0.95) to fill screens better, but ensure padding
-      const newFitScale = Math.min(scaleW, scaleH, 0.95); 
-      
-      // Batch state updates using requestAnimationFrame
-      rafId = requestAnimationFrame(() => {
-        setFitScale(newFitScale);
-        setDimensions({ width: baseW, height: baseH });
-      });
-    };
+  const frame = useMemo(() => computeFrameLayout(state, size), [state, size]);
 
-    updateScale();
-    const observer = new ResizeObserver(() => {
-      // Debounce ResizeObserver updates
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(updateScale);
-    });
-    
-    if (containerRef.current?.parentElement) {
-      observer.observe(containerRef.current.parentElement);
-    }
-    
-    return () => {
-      observer.disconnect();
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [state.aspectRatio, ratioVal, state.imageSrc, imgLoadTrigger]); 
+  const backgroundStyle = useMemo<React.CSSProperties>(() => (
+    state.bgType === 'solid'
+      ? { backgroundColor: state.bgColor }
+      : { backgroundImage: `linear-gradient(${state.gradientAngle}deg, ${state.gradientStart}, ${state.gradientEnd})` }
+  ), [state.bgType, state.bgColor, state.gradientAngle, state.gradientStart, state.gradientEnd]);
 
-  // Memoize Frame Style CSS Logic
-  const frameStyleCSS = useMemo((): React.CSSProperties => {
-      // CSS display logic should align visually with canvas logic roughly
-      const minDim = Math.min(dimensions.width, dimensions.height);
-      const baseShadow = `0px ${state.shadow * 0.1}px ${state.shadow * 0.25}px rgba(0,0,0,0.4)`;
-      // Visual Radius for CSS preview (approximate to Canvas calculation)
-      // Canvas uses 8% of minDim. 
-      const radius = `${(state.borderRadius / 100) * (minDim * 0.08)}px`;
-      
-      switch (state.frameStyle) {
-          case 'glass':
-              return {
-                  borderRadius: radius,
-                  boxShadow: baseShadow,
-                  border: '1px solid rgba(255,255,255,0.4)',
-                  position: 'relative'
-              };
-           case 'stack':
-              return {
-                  borderRadius: radius,
-                  boxShadow: `
-                      ${baseShadow},
-                      ${minDim * 0.015}px ${minDim * 0.015}px 0px -4px rgba(255,255,255,0.4),
-                      ${minDim * 0.03}px ${minDim * 0.03}px 0px -8px rgba(255,255,255,0.2)
-                  `
-              };
-          default:
-              return {
-                  borderRadius: radius,
-                  boxShadow: baseShadow
-              };
-      }
-  }, [dimensions.width, dimensions.height, state.shadow, state.borderRadius, state.frameStyle]);
+  const noiseUrl = useMemo(() => getNoiseTileUrl(), []);
+
+  // All frame elements are centered so they stay put while the canvas animates.
+  const centered = (w: number, h: number, dx = 0, dy = 0): React.CSSProperties => ({
+    position: 'absolute',
+    left: `calc(50% + ${dx}px)`,
+    top: `calc(50% + ${dy}px)`,
+    width: w,
+    height: h,
+    transform: 'translate(-50%, -50%)',
+    borderRadius: frame.radius,
+    transition: FRAME_TRANSITION,
+  });
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) onUpload(file);
+  };
 
   return (
-    <div 
-      className="flex-1 relative overflow-hidden w-full h-full group"
-      onDrop={(e) => { e.preventDefault(); if(e.dataTransfer.files?.[0]) onUpload(e.dataTransfer.files[0]); }}
-      onDragOver={(e) => e.preventDefault()}
+    <div
+      ref={viewportRef}
+      className="flex-1 relative overflow-hidden w-full h-full"
+      onDrop={handleDrop}
+      onDragOver={(e) => { e.preventDefault(); if (!isDragging) setIsDragging(true); }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setIsDragging(false); }}
     >
-      {/* Grid Pattern with subtle movement */}
-      <div className="absolute inset-0 opacity-[0.07] pointer-events-none" 
-           style={{ 
-             backgroundImage: `radial-gradient(circle, white 1px, transparent 1px)`,
-             backgroundSize: '24px 24px',
-           }}>
-      </div>
+      {/* Dot grid */}
+      <div
+        className="absolute inset-0 opacity-[0.07] pointer-events-none"
+        style={{ backgroundImage: 'radial-gradient(circle, white 1px, transparent 1px)', backgroundSize: '24px 24px' }}
+      />
 
-      <div 
-        ref={containerRef}
+      <div
         style={{
-          width: dimensions.width,
-          height: dimensions.height,
+          width: size.width,
+          height: size.height,
           position: 'absolute',
           left: '50%',
           top: '50%',
           transform: `translate(-50%, -50%) scale(${fitScale})`,
-          transition: 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1), height 0.3s cubic-bezier(0.4, 0, 0.2, 1), transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-          willChange: 'width, height, transform',
-          ...backgroundStyle
+          transition: `width 0.3s ${EASE}, height 0.3s ${EASE}, transform 0.3s ${EASE}`,
+          ...backgroundStyle,
         }}
-        className="shadow-2xl overflow-hidden ring-1 ring-white/10 flex items-center justify-center transition-colors duration-500"
+        className="shadow-2xl overflow-hidden ring-1 ring-white/10"
       >
-        <div 
-            className="absolute inset-0 pointer-events-none z-10 mix-blend-overlay"
-            style={{ backgroundImage: noiseBg }}
-        />
+        {state.noiseOpacity > 0 && (
+          <div
+            className="absolute inset-0 pointer-events-none mix-blend-overlay"
+            style={{
+              backgroundImage: `url(${noiseUrl})`,
+              backgroundSize: `${NOISE_TILE_SIZE * frame.noiseScale}px`,
+              opacity: state.noiseOpacity,
+            }}
+          />
+        )}
 
-        {/* Content Area */}
-        <div 
-          className="relative z-20 w-full h-full flex items-center justify-center transition-all duration-300"
-          style={{ padding: `${state.padding/2}%` }}
-        >
-          {state.imageSrc ? (
-            <div className={`relative flex justify-center items-center transition-opacity duration-300 ${isProcessing ? 'opacity-50 blur-sm' : 'opacity-100'}`}>
-                <img 
-                src={state.imageSrc} 
-                alt="Preview"
-                className="max-w-full max-h-full transition-all duration-300"
-                style={frameStyleCSS}
-                onLoad={() => setImgLoadTrigger(prev => prev + 1)}
+        {state.imageSrc ? (
+          <div className={`absolute inset-0 transition-[opacity,filter] duration-300 ${isProcessing ? 'opacity-50 blur-sm' : ''}`}>
+            {state.frameStyle === 'stack' && STACK_LAYERS.map(({ step, color }) => {
+              const o = frame.stackOffset * step;
+              return (
+                <div
+                  key={step}
+                  style={{ ...centered(frame.width - o * 2, frame.height, 0, o), backgroundColor: color }}
                 />
-                
-                {/* Glass Inner Shine */}
-                {state.frameStyle === 'glass' && (
-                    <div 
-                      className="absolute inset-0 pointer-events-none rounded-[inherit]" 
-                      style={{ background: 'linear-gradient(to bottom, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0) 50%, rgba(255,255,255,0.1) 100%)', borderRadius: frameStyleCSS.borderRadius }}
-                    />
-                )}
-            </div>
-          ) : (
-             <div 
-                onClick={() => fileInputRef.current?.click()}
-                className="group/upload relative border border-dashed border-white/20 bg-white/5 rounded-[40px] w-4/5 max-w-2xl aspect-[4/3] flex flex-col items-center justify-center text-white/50 cursor-pointer hover:bg-white/10 hover:border-white/40 hover:text-white transition-all backdrop-blur-md shadow-lg p-6 lg:p-12"
-            >
-              <div className="w-16 h-16 lg:w-20 lg:h-20 rounded-2xl bg-gradient-to-tr from-white/10 to-transparent shadow-inner border border-white/10 flex items-center justify-center mb-4 lg:mb-6 transition-all group-hover/upload:scale-110 group-hover/upload:rotate-3">
-                 <Plus className="w-6 h-6 lg:w-8 lg:h-8 opacity-70" />
-              </div>
-              <p className="font-semibold text-xl lg:text-2xl mb-2 tracking-tight text-center">{t.uploadPromptTitle}</p>
-              <p className="text-xs lg:text-sm font-medium opacity-50 text-center">{t.uploadPromptDesc}</p>
-            </div>
-          )}
-          
-          {/* Processing Overlay */}
-          {isProcessing && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center z-50">
-               <Loader2 className="w-10 h-10 text-white animate-spin drop-shadow-md" />
-               <p className="mt-2 text-white font-medium drop-shadow-md text-sm">Processing...</p>
-            </div>
-          )}
-        </div>
+              );
+            })}
+
+            <img
+              src={state.imageSrc}
+              alt="Preview"
+              draggable={false}
+              style={{
+                ...centered(frame.width, frame.height),
+                objectFit: 'fill',
+                boxShadow: state.shadow > 0 ? `0 ${frame.shadowOffsetY}px ${frame.shadowBlur}px ${SHADOW_COLOR}` : 'none',
+              }}
+            />
+
+            {state.frameStyle === 'glass' && (
+              <div
+                className="pointer-events-none"
+                style={{
+                  ...centered(frame.width, frame.height),
+                  background: glassShine,
+                  boxShadow: `inset 0 0 0 ${frame.glassBorder}px rgba(255,255,255,0.4)`,
+                }}
+              />
+            )}
+          </div>
+        ) : null}
       </div>
 
-      <input 
-        type="file" 
-        ref={fileInputRef} 
-        className="hidden" 
-        accept="image/*"
-        onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
-      />
+      {!state.imageSrc && fitScale > 0 && (
+        <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none">
+          <div className="pointer-events-auto">
+            <button
+              type="button"
+              onClick={onPickFile}
+              className={`group/upload relative border border-dashed rounded-[40px] aspect-[4/3] flex flex-col items-center justify-center cursor-pointer transition-all backdrop-blur-md shadow-lg p-6 lg:p-12 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/60 ${
+                isDragging ? 'bg-white/15 border-white/60 text-white' : 'bg-white/5 border-white/20 text-white/50 hover:bg-white/10 hover:border-white/40 hover:text-white'
+              }`}
+              style={{ width: Math.min(size.width * fitScale * 0.8, 560) }}
+            >
+              <div className="w-16 h-16 lg:w-20 lg:h-20 rounded-2xl bg-gradient-to-tr from-white/10 to-transparent shadow-inner border border-white/10 flex items-center justify-center mb-4 lg:mb-6 transition-all group-hover/upload:scale-110 group-hover/upload:rotate-3">
+                <Plus className="w-6 h-6 lg:w-8 lg:h-8 opacity-70" />
+              </div>
+              <span className="font-semibold text-xl lg:text-2xl mb-2 tracking-tight text-center">{t.uploadPromptTitle}</span>
+              <span className="text-xs lg:text-sm font-medium opacity-50 text-center">{t.uploadPromptDesc}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isProcessing && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center z-30 pointer-events-none">
+          <Loader2 className="w-10 h-10 text-white animate-spin drop-shadow-md" />
+          <p className="mt-2 text-white font-medium drop-shadow-md text-sm">{t.processing}</p>
+        </div>
+      )}
     </div>
   );
 };

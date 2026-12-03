@@ -1,201 +1,130 @@
+import { AppState } from '../types';
+import {
+  computeFrameLayout,
+  getCanvasSize,
+  getGradientLine,
+  getNoiseTile,
+  GLASS_SHINE_STOPS,
+  SHADOW_COLOR,
+  STACK_LAYERS,
+} from './layout';
+import { loadImage } from './imageUtils';
 
-import { AppState, ASPECT_RATIOS } from '../types';
+// Upper bounds for the exported file: keep the screenshot at (up to) its native
+// resolution, but never exceed ~40 MP or 3x the design space.
+const MAX_EXPORT_SCALE = 3;
+const MAX_EXPORT_PIXELS = 40_000_000;
 
-export const renderToCanvas = async (state: AppState): Promise<string> => {
+export const renderToBlob = async (state: AppState): Promise<Blob> => {
+  if (!state.imageSrc) throw new Error('No image to render');
+
+  const img = await loadImage(state.imageSrc);
+  // Prefer the real decoded size in case state is stale.
+  const renderState: AppState = { ...state, imageWidth: img.naturalWidth, imageHeight: img.naturalHeight };
+
+  const size = getCanvasSize(renderState);
+  const frame = computeFrameLayout(renderState, size);
+
+  // Scale output so the screenshot is drawn at ~1:1 with its source pixels.
+  const wanted = Math.max(1, img.naturalWidth / frame.width);
+  const pixelCap = Math.sqrt(MAX_EXPORT_PIXELS / (size.width * size.height));
+  const scale = Math.min(wanted, pixelCap, MAX_EXPORT_SCALE);
+
   const canvas = document.createElement('canvas');
+  canvas.width = Math.round(size.width * scale);
+  canvas.height = Math.round(size.height * scale);
   const ctx = canvas.getContext('2d');
-  
-  if (!ctx || !state.imageSrc) {
-    throw new Error('Canvas context or image missing');
-  }
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-  // Load Image
-  const img = new Image();
-  img.src = state.imageSrc;
-  await new Promise((resolve, reject) => {
-    img.onload = resolve;
-    img.onerror = reject;
-  });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.scale(scale, scale);
 
-  // Calculate Dimensions
-  const MAX_DIMENSION = 2400;
-  let width = MAX_DIMENSION;
-  let height = MAX_DIMENSION;
+  const { width, height } = size;
 
-  let effectiveRatio = 4/3; // default
-
-  if (state.aspectRatio === 'auto') {
-    effectiveRatio = img.width / img.height;
-  } else {
-    effectiveRatio = ASPECT_RATIOS[state.aspectRatio];
-  }
-
-  if (effectiveRatio >= 1) {
-      // Landscape or Square
-      width = MAX_DIMENSION;
-      height = MAX_DIMENSION / effectiveRatio;
-  } else {
-      // Portrait
-      height = MAX_DIMENSION;
-      width = MAX_DIMENSION * effectiveRatio;
-  }
-
-  canvas.width = width;
-  canvas.height = height;
-
-  // 1. Draw Background
+  // 1. Background
   if (state.bgType === 'solid') {
     ctx.fillStyle = state.bgColor;
-    ctx.fillRect(0, 0, width, height);
   } else {
-    // Create Gradient
-    const angleRad = (state.gradientAngle - 90) * (Math.PI / 180);
-    const length = Math.abs(width * Math.cos(angleRad)) + Math.abs(height * Math.sin(angleRad));
-    
-    const cx = width / 2;
-    const cy = height / 2;
-    const x1 = cx - (Math.cos(angleRad) * length) / 2;
-    const y1 = cy - (Math.sin(angleRad) * length) / 2;
-    const x2 = cx + (Math.cos(angleRad) * length) / 2;
-    const y2 = cy + (Math.sin(angleRad) * length) / 2;
-
+    const { x1, y1, x2, y2 } = getGradientLine(state.gradientAngle, width, height);
     const grad = ctx.createLinearGradient(x1, y1, x2, y2);
     grad.addColorStop(0, state.gradientStart);
     grad.addColorStop(1, state.gradientEnd);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
   }
+  ctx.fillRect(0, 0, width, height);
 
-  // 2. Draw High Quality Noise
+  // 2. Noise (same tile and scale as the preview)
   if (state.noiseOpacity > 0) {
-    const pSize = 512;
-    const noiseCanvas = document.createElement('canvas');
-    noiseCanvas.width = pSize;
-    noiseCanvas.height = pSize;
-    const nCtx = noiseCanvas.getContext('2d')!;
-    const idata = nCtx.createImageData(pSize, pSize);
-    const buffer32 = new Uint32Array(idata.data.buffer);
-    
-    for (let i = 0; i < buffer32.length; i++) {
-        const val = Math.floor(Math.random() * 255);
-        buffer32[i] = (255 << 24) | (val << 16) | (val << 8) | val;
-    }
-    nCtx.putImageData(idata, 0, 0);
-    
-    ctx.save();
-    ctx.globalCompositeOperation = 'overlay'; 
-    ctx.globalAlpha = state.noiseOpacity; 
-    
-    const noiseScale = 0.8 + (state.noiseRoughness * 1.2);
-    
-    ctx.scale(noiseScale, noiseScale);
-    
-    const pattern = ctx.createPattern(noiseCanvas, 'repeat');
+    const pattern = ctx.createPattern(getNoiseTile(), 'repeat');
     if (pattern) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = state.noiseOpacity;
+      ctx.scale(frame.noiseScale, frame.noiseScale);
       ctx.fillStyle = pattern;
-      ctx.fillRect(0, 0, width / noiseScale, height / noiseScale);
+      ctx.fillRect(0, 0, width / frame.noiseScale, height / frame.noiseScale);
+      ctx.restore();
     }
-    ctx.restore();
   }
 
-  // 3. Draw Screenshot (Center & Scale)
-  const minDim = Math.min(width, height);
-  const paddingPx = (state.padding / 100) * (minDim * 0.4); // Padding up to 40% of min dimension
-  const availableWidth = width - (paddingPx * 2);
-  const availableHeight = height - (paddingPx * 2);
+  const { x, y, width: w, height: h, radius: r } = frame;
 
-  const imgRatio = img.width / img.height;
-  const containerRatio = availableWidth / availableHeight;
-
-  let drawWidth, drawHeight;
-
-  if (imgRatio > containerRatio) {
-    drawWidth = availableWidth;
-    drawHeight = availableWidth / imgRatio;
-  } else {
-    drawHeight = availableHeight;
-    drawWidth = availableHeight * imgRatio;
-  }
-
-  const x = (width - drawWidth) / 2;
-  const y = (height - drawHeight) / 2;
-
-  // Optimized scaling for radius and shadow
-  // Radius: 0-100 maps to 0% to 10% of the smallest dimension
-  const r = (state.borderRadius / 100) * (minDim * 0.08); 
-  
-  // Shadow: Scale based on min dimension. 
-  const shadowBlur = (state.shadow / 100) * (minDim * 0.15); // Max blur 15% of screen
-  const shadowY = (state.shadow / 100) * (minDim * 0.06);   // Max offset 6% of screen
-
-  // --- STYLE RENDERING ---
-
-  // Stack Effect (Draw layers behind)
+  // 3. Stack layers
   if (state.frameStyle === 'stack') {
-     const stackOffset = minDim * 0.02; // 2% offset
-     ctx.save();
-     
-     // Layer 2
-     ctx.globalAlpha = 0.4;
-     ctx.fillStyle = 'rgba(255,255,255,0.4)';
-     drawRoundedRect(ctx, x + (stackOffset * 2), y + (stackOffset * 2), drawWidth - (stackOffset * 4), drawHeight, r);
-     ctx.fill();
-     
-     // Layer 1
-     ctx.globalAlpha = 0.7;
-     ctx.fillStyle = 'rgba(255,255,255,0.7)';
-     drawRoundedRect(ctx, x + stackOffset, y + stackOffset, drawWidth - (stackOffset * 2), drawHeight, r);
-     ctx.fill();
-     
-     ctx.restore();
+    for (const layer of STACK_LAYERS) {
+      const o = frame.stackOffset * layer.step;
+      ctx.fillStyle = layer.color;
+      roundedRect(ctx, x + o, y + o, w - o * 2, h, r);
+      ctx.fill();
+    }
   }
 
-  // Shadow
+  // 4. Shadow
   if (state.shadow > 0) {
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-    ctx.shadowBlur = shadowBlur;
-    ctx.shadowOffsetY = shadowY;
-    
-    // Draw a rect for shadow casting
-    drawRoundedRect(ctx, x, y, drawWidth, drawHeight, r); 
-    ctx.fillStyle = 'black'; 
+    ctx.shadowColor = SHADOW_COLOR;
+    // shadowBlur is in device pixels and ignores the transform.
+    ctx.shadowBlur = frame.shadowBlur * scale;
+    ctx.shadowOffsetY = frame.shadowOffsetY * scale;
+    ctx.fillStyle = '#000';
+    roundedRect(ctx, x, y, w, h, r);
     ctx.fill();
     ctx.restore();
   }
 
-  // Main Image Clipping
+  // 5. Screenshot
   ctx.save();
-  drawRoundedRect(ctx, x, y, drawWidth, drawHeight, r);
+  roundedRect(ctx, x, y, w, h, r);
   ctx.clip();
-  ctx.drawImage(img, x, y, drawWidth, drawHeight);
+  ctx.drawImage(img, x, y, w, h);
   ctx.restore();
 
-  // Glass Overlay
+  // 6. Glass overlay
   if (state.frameStyle === 'glass') {
-      ctx.save();
-      drawRoundedRect(ctx, x, y, drawWidth, drawHeight, r);
-      ctx.lineWidth = minDim * 0.002; // Scale border width
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-      ctx.stroke();
-      
-      // Inner highlight
-      ctx.clip();
-      const grad = ctx.createLinearGradient(x, y, x, y + drawHeight);
-      grad.addColorStop(0, 'rgba(255,255,255,0.4)');
-      grad.addColorStop(0.5, 'rgba(255,255,255,0)');
-      grad.addColorStop(1, 'rgba(255,255,255,0.1)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(x, y, drawWidth, drawHeight);
-      ctx.restore();
+    ctx.save();
+    roundedRect(ctx, x, y, w, h, r);
+    ctx.clip();
+    const shine = ctx.createLinearGradient(x, y, x, y + h);
+    for (const [stop, color] of GLASS_SHINE_STOPS) shine.addColorStop(stop, color);
+    ctx.fillStyle = shine;
+    ctx.fillRect(x, y, w, h);
+    // Inner border (inset so it matches the CSS preview)
+    const b = frame.glassBorder;
+    roundedRect(ctx, x + b / 2, y + b / 2, w - b, h - b, Math.max(0, r - b / 2));
+    ctx.lineWidth = b;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.stroke();
+    ctx.restore();
   }
 
-  return canvas.toDataURL('image/png');
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Failed to encode PNG'))), 'image/png');
+  });
 };
 
-function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  if (w < 2 * r) r = w / 2;
-  if (h < 2 * r) r = h / 2;
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);

@@ -2,15 +2,12 @@
 export type AspectRatio = '16:9' | '9:16' | '4:3' | '3:4' | '1:1' | 'auto';
 export type FrameStyle = 'default' | 'glass' | 'stack';
 
-export interface GradientStop {
-  color: string;
-  position: number;
-}
-
 export interface AppState {
   // Image
   imageSrc: string | null;
   imageName: string;
+  imageWidth: number; // natural size of the (trimmed) image, 0 when none
+  imageHeight: number;
   
   // Canvas
   aspectRatio: AspectRatio;
@@ -41,6 +38,8 @@ export const ASPECT_RATIOS: { [key in AspectRatio]: number } = {
 export const DEFAULT_STATE: AppState = {
   imageSrc: null,
   imageName: 'mockup',
+  imageWidth: 0,
+  imageHeight: 0,
   aspectRatio: 'auto',
   padding: 10,
   borderRadius: 10,

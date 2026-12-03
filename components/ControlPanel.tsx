@@ -1,55 +1,64 @@
-import React, { useRef } from 'react';
-import { AppState, AspectRatio } from '../types';
-import { 
-  Monitor, Smartphone, Square, Image as ImageIcon, 
+import React, { useEffect, useState } from 'react';
+import { AppState, AspectRatio, FrameStyle } from '../types';
+import {
+  Monitor, Smartphone, Square, Image as ImageIcon,
   Maximize2, Upload, Layout, Palette, Zap, Command
 } from 'lucide-react';
-import { translations } from '../utils/translations';
+import { Translation } from '../utils/translations';
 
 interface ControlPanelProps {
   state: AppState;
   onChange: (updates: Partial<AppState>) => void;
-  onUpload: (file: File) => void;
-  t: typeof translations['en'];
+  onPickFile: () => void;
+  t: Translation;
 }
 
-const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, t }) => {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+const ASPECT_OPTIONS: AspectRatio[] = ['16:9', '4:3', '1:1', '3:4', '9:16', 'auto'];
+const FRAME_OPTIONS: FrameStyle[] = ['default', 'glass', 'stack'];
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 
-  const gradients = [
-    ['#ff0080', '#7928ca'], 
-    ['#7928ca', '#4c1d95'], 
-    ['#fbc2eb', '#a6c1ee'], 
-    ['#18181b', '#27272a'], 
+const GRADIENTS: [string, string][] = [
+  ['#ff0080', '#7928ca'], 
+  ['#7928ca', '#4c1d95'], 
+  ['#fbc2eb', '#a6c1ee'], 
+  ['#18181b', '#27272a'], 
 
-    ['#ff4d4d', '#f9cb28'], 
-    ['#2dd4bf', '#ec4899'], 
-    ['#4facfe', '#00f2fe'], 
-    ['#a8edea', '#fed6e3'], 
+  ['#ff4d4d', '#f9cb28'], 
+  ['#2dd4bf', '#ec4899'], 
+  ['#4facfe', '#00f2fe'], 
+  ['#a8edea', '#fed6e3'], 
 
-    ['#bdc3c7', '#2c3e50'], 
-    ['#000000', '#434343'], 
-    ['#00c6fb', '#005bea'], 
-    ['#30cfd0', '#330867'], 
+  ['#bdc3c7', '#2c3e50'], 
+  ['#000000', '#434343'], 
+  ['#00c6fb', '#005bea'], 
+  ['#30cfd0', '#330867'], 
 
-    ['#667eea', '#764ba2'], 
-    ['#fdfbfb', '#ebedee'], 
-    ['#f6d365', '#fda085'], 
-    ['#fa709a', '#fee140'], 
+  ['#667eea', '#764ba2'], 
+  ['#fdfbfb', '#ebedee'], 
+  ['#f6d365', '#fda085'], 
+  ['#fa709a', '#fee140'], 
 
-    ['#d4fc79', '#96e6a1'], 
-    ['#84fab0', '#8fd3f4'], 
-    ['#cfd9df', '#e2ebf0'], 
-    ['#e0c3fc', '#8ec5fc'], 
-  ];
+  ['#d4fc79', '#96e6a1'], 
+  ['#84fab0', '#8fd3f4'], 
+  ['#cfd9df', '#e2ebf0'], 
+  ['#e0c3fc', '#8ec5fc'], 
+];
 
-  const solidColors = [
-    '#ffffff', '#e4e4e7', '#a1a1aa', '#18181b', 
-    '#ef4444', '#f97316', '#f59e0b', '#fbbf24', 
-    '#84cc16', '#22c55e', '#10b981', '#14b8a6', 
-    '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', 
-    '#8b5cf6', '#a855f7', '#d946ef', '#ec4899'
-  ];
+const SOLID_COLORS = [
+  '#ffffff', '#e4e4e7', '#a1a1aa', '#18181b', 
+  '#ef4444', '#f97316', '#f59e0b', '#fbbf24', 
+  '#84cc16', '#22c55e', '#10b981', '#14b8a6', 
+  '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', 
+  '#8b5cf6', '#a855f7', '#d946ef', '#ec4899'
+];
+
+const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onPickFile, t }) => {
+  const frameLabels: Record<FrameStyle, string> = {
+    default: t.frameDefault,
+    glass: t.frameGlass,
+    stack: t.frameStack,
+  };
 
   return (
     <div className="w-full h-full flex flex-col select-none">
@@ -61,7 +70,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
         </h1>
         
         <button 
-           onClick={() => fileInputRef.current?.click()}
+           onClick={onPickFile}
            className="group w-full relative overflow-hidden rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 text-white shadow-lg transition-all py-3.5 active:scale-[0.98]"
         >
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000"></div>
@@ -70,16 +79,6 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
             {state.imageSrc ? t.replaceImage : t.uploadImage}
           </div>
         </button>
-        <input 
-           ref={fileInputRef}
-           type="file" 
-           accept="image/*"
-           className="hidden" 
-           onChange={(e) => {
-             if (e.target.files?.[0]) onUpload(e.target.files[0]);
-             e.target.value = ''; 
-           }}
-        />
       </div>
 
       <div className="flex-1 p-4 lg:p-6 space-y-8">
@@ -88,11 +87,12 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
         <section>
           <SectionLabel icon={<Layout className="w-3.5 h-3.5" />} label={t.ratio} />
           <div className="grid grid-cols-3 gap-2">
-            {(['16:9', '4:3', '1:1', '3:4', '9:16', 'auto'] as AspectRatio[]).map((ratio) => (
+            {ASPECT_OPTIONS.map((ratio) => (
               <button
                 key={ratio}
                 onClick={() => onChange({ aspectRatio: ratio })}
-                className={`relative flex flex-col items-center justify-center py-3 rounded-xl border transition-all duration-300 ${
+                aria-pressed={state.aspectRatio === ratio}
+                className={`relative flex flex-col items-center justify-center py-3 rounded-xl border transition-all duration-300 ${FOCUS_RING} ${
                   state.aspectRatio === ratio
                     ? 'bg-white/20 border-white/30 text-white shadow-[0_4px_12px_rgba(0,0,0,0.1)]'
                     : 'bg-white/5 border-transparent text-white/40 hover:bg-white/10 hover:text-white/80'
@@ -130,6 +130,23 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
                 max={100} 
                 onChange={(v) => onChange({ shadow: v })} 
             />
+            <div className="space-y-3">
+              <span className="text-xs text-white/70 font-medium">{t.frame}</span>
+              <div className="grid grid-cols-3 gap-1 bg-black/30 p-1 rounded-lg border border-white/10">
+                {FRAME_OPTIONS.map((style) => (
+                  <button
+                    key={style}
+                    onClick={() => onChange({ frameStyle: style })}
+                    aria-pressed={state.frameStyle === style}
+                    className={`py-1.5 rounded-[6px] text-[11px] font-semibold transition-all ${FOCUS_RING} ${
+                      state.frameStyle === style ? 'bg-white/20 text-white shadow-sm' : 'text-white/40 hover:text-white/70'
+                    }`}
+                  >
+                    {frameLabels[style]}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -142,7 +159,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
              <div className="flex bg-black/30 p-1 rounded-lg border border-white/10">
               <button
                 onClick={() => onChange({ bgType: 'gradient' })}
-                className={`px-3 py-1 rounded-[6px] text-[10px] font-semibold transition-all ${
+                aria-pressed={state.bgType === 'gradient'}
+                className={`px-3 py-1 rounded-[6px] text-[10px] font-semibold transition-all ${FOCUS_RING} ${
                     state.bgType === 'gradient' 
                     ? 'bg-white/20 text-white shadow-sm' 
                     : 'text-white/40 hover:text-white/70'
@@ -152,7 +170,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
               </button>
               <button
                 onClick={() => onChange({ bgType: 'solid' })}
-                className={`px-3 py-1 rounded-[6px] text-[10px] font-semibold transition-all ${
+                aria-pressed={state.bgType === 'solid'}
+                className={`px-3 py-1 rounded-[6px] text-[10px] font-semibold transition-all ${FOCUS_RING} ${
                     state.bgType === 'solid' 
                     ? 'bg-white/20 text-white shadow-sm' 
                     : 'text-white/40 hover:text-white/70'
@@ -166,11 +185,13 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
           {state.bgType === 'gradient' ? (
             <div className="space-y-6">
               <div className="grid grid-cols-6 gap-2">
-                {gradients.map(([start, end], idx) => (
+                {GRADIENTS.map(([start, end]) => (
                   <button
-                    key={idx}
+                    key={`${start}-${end}`}
                     onClick={() => onChange({ gradientStart: start, gradientEnd: end })}
-                    className={`w-full aspect-square rounded-full shadow-md relative transition-all hover:scale-110 border border-white/10 ${
+                    aria-label={`${start} → ${end}`}
+                    aria-pressed={state.gradientStart === start && state.gradientEnd === end}
+                    className={`w-full aspect-square rounded-full shadow-md relative transition-all hover:scale-110 border border-white/10 ${FOCUS_RING} ${
                       state.gradientStart === start && state.gradientEnd === end 
                         ? 'ring-2 ring-white ring-offset-2 ring-offset-black/50 scale-110' 
                         : 'opacity-80 hover:opacity-100'
@@ -184,17 +205,20 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
                 label={t.angle} 
                 value={state.gradientAngle} 
                 max={360} 
+                suffix="°"
                 onChange={(v) => onChange({ gradientAngle: v })} 
               />
             </div>
           ) : (
             <>
               <div className="grid grid-cols-6 gap-2 mb-4">
-                {solidColors.map((color) => (
+                {SOLID_COLORS.map((color) => (
                   <button
                     key={color}
                     onClick={() => onChange({ bgColor: color })}
-                    className={`w-full aspect-square rounded-full shadow-md relative transition-all hover:scale-110 border border-white/10 ${
+                    aria-label={color}
+                    aria-pressed={state.bgColor === color}
+                    className={`w-full aspect-square rounded-full shadow-md relative transition-all hover:scale-110 border border-white/10 ${FOCUS_RING} ${
                       state.bgColor === color 
                          ? 'ring-2 ring-white ring-offset-2 ring-offset-black/50 scale-110' 
                          : 'opacity-80 hover:opacity-100'
@@ -207,21 +231,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ state, onChange, onUpload, 
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2 bg-white/5 p-2 rounded-xl border border-white/10">
-                 <div className="w-6 h-6 rounded-lg border border-white/10 shadow-sm" style={{backgroundColor: state.bgColor}} />
-                 <input 
-                   type="text" 
-                   value={state.bgColor}
-                   onChange={(e) => onChange({ bgColor: e.target.value })}
-                   className="bg-transparent text-xs font-mono text-white/80 w-full focus:outline-none uppercase"
-                 />
-                 <input 
-                   type="color" 
-                   value={state.bgColor}
-                   onChange={(e) => onChange({ bgColor: e.target.value })}
-                   className="w-6 h-6 bg-transparent rounded cursor-pointer border-none opacity-0 absolute right-8"
-                 />
-              </div>
+              <ColorField value={state.bgColor} label={t.customColor} onChange={(c) => onChange({ bgColor: c })} />
             </>
           )}
 
@@ -253,42 +263,94 @@ const SectionLabel = ({ icon, label, className = "mb-4" }: { icon: React.ReactNo
   </div>
 );
 
-const ControlSlider = ({ label, value, max, min = 0, onChange, icon }: any) => (
-  <div className="space-y-3 group">
-    <div className="flex justify-between text-xs">
-      <span className="text-white/70 font-medium transition-colors flex items-center gap-1.5">
-        {icon} {label}
-      </span>
-      <span className="text-white/50 font-mono text-[10px] bg-white/5 px-2 py-0.5 rounded-md border border-white/5">{Math.round(value)}{label.includes('Angle') || label.includes('角度') ? '°' : ''}</span>
-    </div>
-    
-    <div className="relative h-6 w-full flex items-center cursor-pointer">
-       {/* Track */}
-       <div className="absolute w-full h-1.5 bg-white/10 rounded-full overflow-hidden backdrop-blur-sm">
-           <div 
-            className="h-full bg-gradient-to-r from-cyan-400 to-blue-500 rounded-full" 
-            style={{ width: `${(value / max) * 100}%` }} 
-           />
-       </div>
-       
-       {/* Thumb Input */}
-       <input
-            type="range"
-            min={min}
-            max={max}
-            value={value}
-            onChange={(e) => onChange(Number(e.target.value))}
-            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+interface ControlSliderProps {
+  label: string;
+  value: number;
+  max: number;
+  min?: number;
+  suffix?: string;
+  icon?: React.ReactNode;
+  onChange: (value: number) => void;
+}
+
+const ControlSlider = ({ label, value, max, min = 0, suffix = '', onChange, icon }: ControlSliderProps) => {
+  const pct = ((value - min) / (max - min)) * 100;
+  return (
+    <div className="space-y-3 group">
+      <div className="flex justify-between text-xs">
+        <span className="text-white/70 font-medium transition-colors flex items-center gap-1.5">
+          {icon} {label}
+        </span>
+        <span className="text-white/50 font-mono text-[10px] bg-white/5 px-2 py-0.5 rounded-md border border-white/5">{Math.round(value)}{suffix}</span>
+      </div>
+
+      <div className="relative h-6 w-full flex items-center cursor-pointer">
+        {/* Track */}
+        <div className="absolute w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+          <div className="h-full bg-gradient-to-r from-cyan-400 to-blue-500 rounded-full" style={{ width: `${pct}%` }} />
+        </div>
+
+        {/* Native input drives interaction and keyboard/a11y support */}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          value={value}
+          aria-label={label}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="peer absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
         />
 
-       {/* Visible Thumb */}
-       <div 
-            className="absolute h-4 w-4 bg-white rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.3)] pointer-events-none transition-transform group-hover:scale-125"
-            style={{ left: `calc(${(value / max) * 100}% - 8px)` }}
+        {/* Visible thumb */}
+        <div
+          className="absolute h-4 w-4 bg-white rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.3)] pointer-events-none transition-transform group-hover:scale-125 peer-focus-visible:ring-2 peer-focus-visible:ring-cyan-300 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-black"
+          style={{ left: `calc(${pct}% - 8px)` }}
         />
+      </div>
     </div>
-  </div>
-);
+  );
+};
+
+/** Hex input + native color picker. Only valid #rrggbb values are committed. */
+const ColorField = ({ value, label, onChange }: { value: string; label: string; onChange: (color: string) => void }) => {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+
+  const commitText = (text: string) => {
+    let next = text.trim();
+    if (next && !next.startsWith('#')) next = `#${next}`;
+    setDraft(next);
+    if (HEX_COLOR.test(next)) onChange(next.toLowerCase());
+  };
+
+  return (
+    <div className="flex items-center gap-2 bg-white/5 p-2 rounded-xl border border-white/10 focus-within:border-white/30">
+      <label
+        className="relative w-6 h-6 shrink-0 rounded-lg border border-white/10 shadow-sm cursor-pointer overflow-hidden"
+        style={{ backgroundColor: value }}
+        title={label}
+      >
+        <input
+          type="color"
+          value={HEX_COLOR.test(value) ? value : '#000000'}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={label}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        />
+      </label>
+      <input
+        type="text"
+        value={draft}
+        maxLength={7}
+        spellCheck={false}
+        aria-label={label}
+        onChange={(e) => commitText(e.target.value)}
+        onBlur={() => setDraft(value)}
+        className={`bg-transparent text-xs font-mono w-full focus:outline-none uppercase ${HEX_COLOR.test(draft) ? 'text-white/80' : 'text-red-300'}`}
+      />
+    </div>
+  );
+};
 
 const getIconForRatio = (ratio: AspectRatio) => {
   switch (ratio) {

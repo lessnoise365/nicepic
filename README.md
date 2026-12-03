@@ -1,6 +1,6 @@
 <div align="center">
-<a href="https://lessnoise.github.io/nicepic/">
-  <img width="1200" height="600" alt="NicePic Banner - Screenshot beautification tool" src="https://raw.githubusercontent.com/lessnoise/nicepic/main/assets/banner.png" onerror="this.src='https://api.screenshotone.com/take?access_key=demo&url=https://lessnoise.github.io/nicepic/&viewport_width=1200&viewport_height=600&format=png&delay=3000'" />
+<a href="https://lessnoise365.github.io/nicepic/">
+  <img width="1200" alt="NicePic Banner - Screenshot beautification tool" src="assets/banner.png" />
 </a>
 </div>
 
@@ -55,7 +55,9 @@ NicePic is a modern web application built with cutting-edge technologies, levera
 ### 📝 Features
 
 - 🎨 Multiple gradient and solid color backgrounds
-- 🖼️ Real-time preview
+- 🖼️ Real-time preview that matches the exported PNG
+- 📋 Upload by click, drag & drop, or clipboard paste
+- 🪟 Frame styles: plain, glass, stack
 - 📐 Adjustable shadows and rounded corners
 - ✨ Noise texture effects
 - 📱 Responsive design, mobile-friendly
@@ -103,7 +105,9 @@ NicePic 是一款采用前沿技术构建的现代化 Web 应用，借助 AI 辅
 ### 📝 功能特性
 
 - 🎨 多种渐变背景和纯色背景
-- 🖼️ 实时预览效果
+- 🖼️ 实时预览，与导出的 PNG 完全一致
+- 📋 支持点击、拖拽或剪贴板粘贴上传
+- 🪟 边框样式：无、玻璃、叠层
 - 📐 可调节的阴影和圆角
 - ✨ 噪点纹理效果
 - 📱 响应式设计，支持移动端
