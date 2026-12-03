@@ -54,14 +54,17 @@ NicePic is a modern web application built with cutting-edge technologies, levera
 
 ### 📝 Features
 
-- 🎨 Multiple gradient and solid color backgrounds
-- 🖼️ Real-time preview that matches the exported PNG
-- 📋 Upload by click, drag & drop, or clipboard paste
-- 🪟 Frame styles: plain, glass, stack
-- 📐 Adjustable shadows and rounded corners
-- ✨ Noise texture effects
-- 📱 Responsive design, mobile-friendly
-- 🌐 Bilingual support (English/Chinese)
+- ⚡ Paste → beautify → copy: `Ctrl/⌘+V` a screenshot, `Ctrl/⌘+C` the result straight into chat or docs
+- 🎨 Auto backgrounds matched to each screenshot's colors, plus gradient and solid presets
+- 🪟 macOS / browser window frames, glass and stacked effects, shadows, rounded corners, noise
+- ✏️ Annotations: arrows, boxes, pixelate and blur to hide sensitive info
+- 🗂️ Batch mode: add many screenshots, apply one style, export all as a ZIP
+- ↩️ Undo / redo, style presets, settings remembered, shareable style links
+- 📐 Social sizes (X, Instagram, 小红书, Dribbble), PNG / JPG, up to native or 4K resolution
+- 🖼️ What you see is exactly what you export (one renderer for preview and export)
+- 🚀 Heavy image work runs in a Web Worker, so the UI never freezes
+- 🔒 Everything runs locally in your browser; images are never uploaded
+- 🌐 English / Chinese
 
 ### 📄 License
 
@@ -104,14 +107,17 @@ NicePic 是一款采用前沿技术构建的现代化 Web 应用，借助 AI 辅
 
 ### 📝 功能特性
 
-- 🎨 多种渐变背景和纯色背景
-- 🖼️ 实时预览，与导出的 PNG 完全一致
-- 📋 支持点击、拖拽或剪贴板粘贴上传
-- 🪟 边框样式：无、玻璃、叠层
-- 📐 可调节的阴影和圆角
-- ✨ 噪点纹理效果
-- 📱 响应式设计，支持移动端
-- 🌐 中英文双语支持
+- ⚡ 粘贴 → 美化 → 复制：`Ctrl/⌘+V` 粘贴截图，`Ctrl/⌘+C` 直接把成品粘贴到聊天或文档
+- 🎨 根据每张截图的颜色自动搭配背景，另有渐变和纯色预设
+- 🪟 macOS / 浏览器窗口外框，玻璃、叠层效果，阴影、圆角、噪点
+- ✏️ 标注：箭头、方框，以及马赛克、模糊遮挡敏感信息
+- 🗂️ 批量处理：一次添加多张截图，套用同一风格，打包导出 ZIP
+- ↩️ 撤销 / 重做、风格预设、自动记住设置、可分享的风格链接
+- 📐 平台尺寸（X、Instagram、小红书、Dribbble），PNG / JPG，最高原图或 4K 分辨率
+- 🖼️ 所见即所得：预览和导出使用同一个渲染器
+- 🚀 图片处理在 Web Worker 后台进行，界面不卡顿
+- 🔒 全部在浏览器本地完成，图片不会上传
+- 🌐 中英文双语
 
 ### 📄 许可证
 
